@@ -59,85 +59,107 @@ jobs:
 
       - name: Fix Android ARMv7 thread compatibility
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
+          cat > aurora/lib/thread.hpp <<'EOF'
+          #pragma once
 
-          p = Path("aurora/lib/thread.hpp")
-          if not p.exists():
-              print("thread.hpp not found; skipping")
-              raise SystemExit(0)
-
-          s = p.read_text()
-
-          if "std::jthread" not in s:
-              print("No jthread compatibility patch needed")
-              raise SystemExit(0)
-
-          p.write_text("""#pragma once
-
-          #include <thread>
-          #include <utility>
+          #include <concepts>
           #include <functional>
-          #include <atomic>
+          #include <stop_token>
+          #include <string>
+          #include <thread>
+          #include <type_traits>
+          #include <utility>
 
           namespace aurora::thread {
 
-          class StopToken {
-          public:
-              StopToken() = default;
-              explicit StopToken(std::atomic<bool>* flag) : flag_(flag) {}
-              bool stop_requested() const {
-                  return flag_ && flag_->load();
-              }
-          private:
-              std::atomic<bool>* flag_ = nullptr;
+          enum class Priority { Low, Normal, High };
+          enum class Affinity { None, SharedCache };
+
+          struct Options {
+            std::string name;
+            Priority priority = Priority::Normal;
+            Affinity affinity = Affinity::None;
           };
+
+          void set_current(const Options& options) noexcept;
 
           class Thread {
           public:
-              Thread() = default;
+            Thread() noexcept = default;
 
-              template<class F, class... Args>
-              explicit Thread(F&& f, Args&&... args) {
-                  worker_ = std::thread(
-                      std::forward<F>(f),
-                      std::forward<Args>(args)...
-                  );
+            template <typename Function>
+              requires std::invocable<std::decay_t<Function>&, std::stop_token>
+            explicit Thread(Options options, Function&& function)
+                : mThread{
+                    [options = std::move(options),
+                     function = std::forward<Function>(function),
+                     token = mStopSource.get_token()]() mutable {
+                      set_current(options);
+                      std::invoke(function, token);
+                    }} {}
+
+            Thread(Thread&& other) noexcept
+                : mStopSource(std::move(other.mStopSource)),
+                  mThread(std::move(other.mThread)) {}
+
+            Thread& operator=(Thread&& other) noexcept {
+              if (this != &other) {
+                request_stop();
+
+                if (mThread.joinable()) {
+                  mThread.join();
+                }
+
+                mStopSource = std::move(other.mStopSource);
+                mThread = std::move(other.mThread);
               }
+              return *this;
+            }
 
-              Thread(Thread&&) = default;
-              Thread& operator=(Thread&&) = default;
+            Thread(const Thread&) = delete;
+            Thread& operator=(const Thread&) = delete;
 
-              Thread(const Thread&) = delete;
-              Thread& operator=(const Thread&) = delete;
+            ~Thread() {
+              request_stop();
 
-              ~Thread() {
-                  if (worker_.joinable())
-                      worker_.join();
+              if (mThread.joinable()) {
+                mThread.join();
               }
+            }
 
-              bool joinable() const {
-                  return worker_.joinable();
-              }
+            [[nodiscard]] bool joinable() const noexcept {
+              return mThread.joinable();
+            }
 
-              void join() {
-                  if (worker_.joinable())
-                      worker_.join();
-              }
+            [[nodiscard]] std::thread::id get_id() const noexcept {
+              return mThread.get_id();
+            }
 
-              void detach() {
-                  if (worker_.joinable())
-                      worker_.detach();
-              }
+            [[nodiscard]] std::stop_token get_stop_token() const noexcept {
+              return mStopSource.get_token();
+            }
+
+            bool request_stop() noexcept {
+              return mStopSource.request_stop();
+            }
+
+            void join() {
+              mThread.join();
+            }
+
+            std::thread::native_handle_type native_handle() {
+              return mThread.native_handle();
+            }
 
           private:
-              std::thread worker_;
+            std::stop_source mStopSource;
+            std::thread mThread;
           };
 
-          }
-          """)
-          print("Thread compatibility patch applied")
-          PY
+          } // namespace aurora::thread
+          EOF
+
+          echo "Thread compatibility patch applied"
 
       - name: Force Android SQLite source build
         run: |
@@ -163,7 +185,13 @@ jobs:
           block = s[a:b]
 
           if "if (NOT ANDROID)" not in block:
-              s = s[:a] + "if (NOT ANDROID)\n" + block + "endif ()\n\n" + s[b:]
+              s = (
+                  s[:a]
+                  + "if (NOT ANDROID)\n"
+                  + block
+                  + "endif ()\n\n"
+                  + s[b:]
+              )
 
           p.write_text(s)
           print("Android SQLite source build enabled")
@@ -217,8 +245,8 @@ jobs:
                   )
 
                   if updated != s:
-                      p.write_text(updated)
                       count = s.count("= VK_NULL_HANDLE;")
+                      p.write_text(updated)
                       total += count
                       print(f"Patched {p}: {count}")
 
