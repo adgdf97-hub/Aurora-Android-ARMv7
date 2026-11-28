@@ -4,7 +4,8 @@ name: Aurora Android ARMv7 Build Check
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
 
 permissions:
   contents: read
@@ -25,7 +26,14 @@ jobs:
           submodules: recursive
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: true
+
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses || true
 
       - name: Install NDK and tools
         run: |
@@ -42,4 +50,5 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release
 
       - name: Build Aurora
-        run: cmake --build build --parallel 2
+        run: |
+          cmake --build build --parallel 2
