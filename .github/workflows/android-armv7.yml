@@ -35,11 +35,16 @@ jobs:
         run: |
           yes | sdkmanager --licenses || true
 
-      - name: Install NDK and tools
+      - name: Install NDK and build tools
         run: |
           sdkmanager "ndk;27.2.12479018"
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build
+          sudo apt-get install -y cmake ninja-build protobuf-compiler
+
+      - name: Check protoc
+        run: |
+          protoc --version
+          which protoc
 
       - name: Configure Aurora
         run: |
@@ -47,6 +52,7 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=armeabi-v7a \
             -DANDROID_PLATFORM=android-24 \
+            -DPROTOC_EXECUTABLE=/usr/bin/protoc \
             -DCMAKE_BUILD_TYPE=Release
 
       - name: Build Aurora
