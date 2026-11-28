@@ -41,6 +41,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build protobuf-compiler
 
+      - name: Install Rust Android target
+        run: |
+          rustup target add armv7-linux-androideabi
+          rustup target list --installed
+
       - name: Check protoc
         run: |
           protoc --version
