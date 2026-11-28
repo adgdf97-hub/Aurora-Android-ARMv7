@@ -36,14 +36,12 @@ jobs:
           yes | sdkmanager --licenses || true
 
       - name: Install NDK and build tools
-        shell: bash
         run: |
           sdkmanager "ndk;27.2.12479018"
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build protobuf-compiler
 
       - name: Install Rust Android target
-        shell: bash
         run: |
           rustup target add armv7-linux-androideabi
           rustup target list --installed
@@ -54,7 +52,6 @@ jobs:
           which protoc
 
       - name: Configure Aurora
-        shell: bash
         run: |
           cmake -S aurora -B build -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" \
@@ -63,6 +60,19 @@ jobs:
             -DPROTOC_EXECUTABLE=/usr/bin/protoc \
             -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
             -DCMAKE_BUILD_TYPE=Release
+
+      - name: Fix Vulkan ARMv7 handle initialization
+        shell: bash
+        run: |
+          FILE="build/_deps/dawn-src/src/dawn/native/vulkan/ResourceMemoryAllocatorVk.cpp"
+
+          test -f "$FILE"
+
+          grep -n "dedicatedInfo.buffer = VK_NULL_HANDLE;" "$FILE"
+
+          sed -i 's/dedicatedInfo.buffer = VK_NULL_HANDLE;/dedicatedInfo.buffer = {};/g' "$FILE"
+
+          grep -n "dedicatedInfo.buffer =" "$FILE"
 
       - name: Build Aurora
         shell: bash
@@ -77,3 +87,12 @@ jobs:
             echo "========== END ERROR DETAILS =========="
             exit "$BUILD_STATUS"
           fi
+
+      - name: Upload Aurora build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aurora-armv7-build-logs
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 7
