@@ -27,7 +27,6 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          accept-android-sdk-licenses: false
           packages: platform-tools
 
       - name: Accept Android SDK licenses
@@ -52,114 +51,17 @@ jobs:
         run: |
           rustup target add armv7-linux-androideabi
 
-      - name: Check protoc
+      - name: Check build tools
         run: |
           protoc --version
-          which protoc
+          cmake --version
+          ninja --version
+          rustc --version
 
-      - name: Fix Android ARMv7 thread compatibility
+      - name: Verify original thread header
         run: |
-          cat > aurora/lib/thread.hpp <<'EOF'
-          #pragma once
-
-          #include <concepts>
-          #include <functional>
-          #include <stop_token>
-          #include <string>
-          #include <thread>
-          #include <type_traits>
-          #include <utility>
-
-          namespace aurora::thread {
-
-          enum class Priority { Low, Normal, High };
-          enum class Affinity { None, SharedCache };
-
-          struct Options {
-            std::string name;
-            Priority priority = Priority::Normal;
-            Affinity affinity = Affinity::None;
-          };
-
-          void set_current(const Options& options) noexcept;
-
-          class Thread {
-          public:
-            Thread() noexcept = default;
-
-            template <typename Function>
-              requires std::invocable<std::decay_t<Function>&, std::stop_token>
-            explicit Thread(Options options, Function&& function)
-                : mThread{
-                    [options = std::move(options),
-                     function = std::forward<Function>(function),
-                     token = mStopSource.get_token()]() mutable {
-                      set_current(options);
-                      std::invoke(function, token);
-                    }} {}
-
-            Thread(Thread&& other) noexcept
-                : mStopSource(std::move(other.mStopSource)),
-                  mThread(std::move(other.mThread)) {}
-
-            Thread& operator=(Thread&& other) noexcept {
-              if (this != &other) {
-                request_stop();
-
-                if (mThread.joinable()) {
-                  mThread.join();
-                }
-
-                mStopSource = std::move(other.mStopSource);
-                mThread = std::move(other.mThread);
-              }
-              return *this;
-            }
-
-            Thread(const Thread&) = delete;
-            Thread& operator=(const Thread&) = delete;
-
-            ~Thread() {
-              request_stop();
-
-              if (mThread.joinable()) {
-                mThread.join();
-              }
-            }
-
-            [[nodiscard]] bool joinable() const noexcept {
-              return mThread.joinable();
-            }
-
-            [[nodiscard]] std::thread::id get_id() const noexcept {
-              return mThread.get_id();
-            }
-
-            [[nodiscard]] std::stop_token get_stop_token() const noexcept {
-              return mStopSource.get_token();
-            }
-
-            bool request_stop() noexcept {
-              return mStopSource.request_stop();
-            }
-
-            void join() {
-              mThread.join();
-            }
-
-            std::thread::native_handle_type native_handle() {
-              return mThread.native_handle();
-            }
-
-          private:
-            std::stop_source mStopSource;
-            std::thread mThread;
-          };
-
-          } // namespace aurora::thread
-          EOF
-
-          echo "Thread compatibility patch applied"
+          grep -n "std::jthread" aurora/lib/thread.hpp
+          grep -n "std::stop_token" aurora/lib/thread.hpp
 
       - name: Force Android SQLite source build
         run: |
@@ -181,7 +83,6 @@ jobs:
 
           a = s.index(start)
           b = s.index(end, a)
-
           block = s[a:b]
 
           if "if (NOT ANDROID)" not in block:
@@ -205,6 +106,10 @@ jobs:
             -DANDROID_PLATFORM=android-24 \
             -DPROTOC_EXECUTABLE=/usr/bin/protoc \
             -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
+            -DCMAKE_CXX_FLAGS="-pthread" \
+            -DCMAKE_EXE_LINKER_FLAGS="-pthread" \
+            -DCMAKE_SHARED_LINKER_FLAGS="-pthread" \
+            -DCMAKE_MODULE_LINKER_FLAGS="-pthread" \
             -DAURORA_CACHE_USE_ZSTD=OFF \
             -DCMAKE_BUILD_TYPE=Release
 
