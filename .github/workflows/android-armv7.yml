@@ -1,66 +1,14 @@
 
-name: Aurora Android ARMv7 Build Check
-
-on:
-  workflow_dispatch:
-  push:
-    branches:
-      - main
-
-permissions:
-  contents: read
-
-jobs:
-  build:
-    name: Compile Aurora for armeabi-v7a
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-
-    steps:
-      - name: Checkout Aurora source
-        uses: actions/checkout@v4
-        with:
-          repository: encounter/aurora
-          ref: main
-          path: aurora
-          submodules: recursive
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          accept-android-sdk-licenses: true
-
-      - name: Accept Android SDK licenses
+      - name: Build Aurora
         shell: bash
         run: |
-          yes | sdkmanager --licenses || true
+          set +e
+          cmake --build build --parallel 2 -- -v 2>&1 | tee build.log
+          BUILD_STATUS=${PIPESTATUS[0]}
 
-      - name: Install NDK and build tools
-        run: |
-          sdkmanager "ndk;27.2.12479018"
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build protobuf-compiler
-
-      - name: Install Rust Android target
-        run: |
-          rustup target add armv7-linux-androideabi
-          rustup target list --installed
-
-      - name: Check protoc
-        run: |
-          protoc --version
-          which protoc
-
-      - name: Configure Aurora
-        run: |
-          cmake -S aurora -B build -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" \
-            -DANDROID_ABI=armeabi-v7a \
-            -DANDROID_PLATFORM=android-24 \
-            -DPROTOC_EXECUTABLE=/usr/bin/protoc \
-            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
-            -DCMAKE_BUILD_TYPE=Release
-
-      - name: Build Aurora
-        run: |
-          cmake --build build --parallel 2
+          if [ "$BUILD_STATUS" -ne 0 ]; then
+            echo "========== BUILD ERROR DETAILS =========="
+            grep -n -B 20 -A 25 -E 'error:|fatal error:|FAILED:|Error:' build.log | tail -n 200 || true
+            echo "========== END ERROR DETAILS =========="
+            exit "$BUILD_STATUS"
+          fi
