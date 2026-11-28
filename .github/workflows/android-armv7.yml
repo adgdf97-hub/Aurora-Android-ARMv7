@@ -24,7 +24,6 @@ jobs:
           submodules: recursive
           path: aurora
 
-      # Android SDK - corrected setup
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
@@ -181,18 +180,50 @@ jobs:
             -DAURORA_CACHE_USE_ZSTD=OFF \
             -DCMAKE_BUILD_TYPE=Release
 
-      - name: Fix Vulkan ARMv7 handle initialization
+      - name: Fix Vulkan null handle compatibility
         run: |
-          FILE="aurora/extern/dawn/src/dawn/native/vulkan/PhysicalDeviceVk.cpp"
+          python3 - <<'PY'
+          from pathlib import Path
 
-          if [ -f "$FILE" ]; then
-            sed -i \
-              's/dedicatedInfo\.buffer = VK_NULL_HANDLE;/dedicatedInfo.buffer = {};/g' \
-              "$FILE"
-          else
-            echo "Vulkan source file not found; checking source tree"
-            find aurora build -name "PhysicalDeviceVk.cpp" -print
-          fi
+          roots = [
+              Path("build/_deps/dawn-src"),
+              Path("aurora/extern/dawn"),
+          ]
+
+          extensions = {
+              ".cpp", ".cc", ".cxx",
+              ".h", ".hpp", ".hh", ".inl"
+          }
+
+          total = 0
+
+          for root in roots:
+              if not root.exists():
+                  print(f"Skipping missing directory: {root}")
+                  continue
+
+              for p in root.rglob("*"):
+                  if not p.is_file() or p.suffix not in extensions:
+                      continue
+
+                  try:
+                      s = p.read_text()
+                  except (UnicodeDecodeError, OSError):
+                      continue
+
+                  updated = s.replace(
+                      "= VK_NULL_HANDLE;",
+                      "= {};"
+                  )
+
+                  if updated != s:
+                      p.write_text(updated)
+                      count = s.count("= VK_NULL_HANDLE;")
+                      total += count
+                      print(f"Patched {p}: {count}")
+
+          print(f"Total Vulkan handle fixes: {total}")
+          PY
 
       - name: Build Aurora
         run: |
@@ -203,7 +234,7 @@ jobs:
 
           if [ "$BUILD_STATUS" -ne 0 ]; then
             echo "========== BUILD ERROR DETAILS =========="
-            grep -n -B 15 -A 25 -E \
+            grep -n -B 10 -A 20 -E \
               'error:|fatal error:|FAILED:|Error:' \
               build.log | tail -n 180 || true
             echo "========== END ERROR DETAILS =========="
