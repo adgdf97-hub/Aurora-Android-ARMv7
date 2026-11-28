@@ -39,7 +39,7 @@ jobs:
         run: |
           sdkmanager "ndk;27.2.12479018"
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build protobuf-compiler
+          sudo apt-get install -y cmake ninja-build protobuf-compiler python3
 
       - name: Install Rust Android target
         run: |
@@ -55,7 +55,6 @@ jobs:
         shell: bash
         run: |
           FILE="aurora/lib/thread.hpp"
-
           test -f "$FILE"
 
           cat > "$FILE" <<'EOF'
@@ -96,7 +95,6 @@ jobs:
                 : mState(std::move(state)) {}
 
             std::shared_ptr<std::atomic_bool> mState;
-
             friend class Thread;
           };
 
@@ -158,9 +156,7 @@ jobs:
             }
 
             bool request_stop() noexcept {
-              if (!mStop) {
-                return false;
-              }
+              if (!mStop) return false;
               return !mStop->exchange(true, std::memory_order_acq_rel);
             }
 
@@ -180,8 +176,34 @@ jobs:
           } // namespace aurora::thread
           EOF
 
-          echo "Thread compatibility patch applied."
-          grep -n "class StopToken\|class Thread\|std::thread" "$FILE"
+      - name: Force Android SQLite source build
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("aurora/extern/CMakeLists.txt")
+          source = path.read_text()
+
+          start = source.index("  aurora_find_package_global(SQLite3)")
+          end = source.index(
+              '  if (NOT TARGET sqlite3)\n    message(STATUS "aurora: Fetching sqlite3")',
+              start
+          )
+
+          block = source[start:end]
+          source = (
+              source[:start]
+              + "  if (NOT ANDROID)\n"
+              + block
+              + "  endif()\n\n"
+              + source[end:]
+          )
+
+          path.write_text(source)
+          print("Android SQLite source build enabled.")
+
+          PY
 
       - name: Configure Aurora
         shell: bash
@@ -199,11 +221,13 @@ jobs:
         run: |
           FILE="build/_deps/dawn-src/src/dawn/native/vulkan/ResourceMemoryAllocatorVk.cpp"
 
-          test -f "$FILE"
-
-          sed -i 's/dedicatedInfo.buffer = VK_NULL_HANDLE;/dedicatedInfo.buffer = {};/g' "$FILE"
-
-          grep -n "dedicatedInfo.buffer =" "$FILE"
+          if [ -f "$FILE" ]; then
+            sed -i 's/dedicatedInfo.buffer = VK_NULL_HANDLE;/dedicatedInfo.buffer = {};/g' "$FILE"
+            grep -n "dedicatedInfo.buffer =" "$FILE"
+          else
+            echo "Dawn Vulkan source file not found."
+            exit 1
+          fi
 
       - name: Build Aurora
         shell: bash
