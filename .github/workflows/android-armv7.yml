@@ -58,6 +58,7 @@ jobs:
             -DANDROID_ABI=armeabi-v7a \
             -DANDROID_PLATFORM=android-24 \
             -DPROTOC_EXECUTABLE=/usr/bin/protoc \
+            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
             -DCMAKE_BUILD_TYPE=Release
 
       - name: Build Aurora
